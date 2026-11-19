@@ -1,0 +1,187 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Synthline Asset Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Michroma&family=Sora:wght@300;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#05040c;--fg:#f4f1ff;--mut:rgba(244,241,255,.55);--cy:#5ff2ff;--vi:#b26bff;--hot:#ff4fa3;--line:rgba(244,241,255,.16)}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:300 13px 'Sora',system-ui,sans-serif;overflow:hidden}
+header{position:fixed;top:0;left:0;right:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:14px 16px;background:linear-gradient(rgba(5,4,12,.92),rgba(5,4,12,0))}
+h1{margin:0 8px 0 0;font:400 13px 'Michroma',sans-serif;letter-spacing:.32em}
+.grp{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.grp .t{font-size:9px;letter-spacing:.38em;color:var(--mut);margin-right:4px}
+button,select{font:500 9.5px 'Sora',sans-serif;letter-spacing:.24em;color:var(--fg);background:rgba(0,0,0,.4);border:1px solid var(--line);border-radius:999px;padding:8px 12px;cursor:pointer}
+button.on{border-color:var(--cy);color:var(--cy);box-shadow:0 0 12px rgba(95,242,255,.35)}
+button.hot{border-color:var(--hot);color:var(--hot)}
+.pane{position:fixed;inset:0}.pane.h{display:none}
+canvas{display:block;width:100%;height:100%}
+#note{position:fixed;left:16px;bottom:14px;z-index:5;font-size:10px;letter-spacing:.2em;color:var(--mut);max-width:min(560px,calc(100vw - 32px))}
+#load{position:fixed;inset:0;display:grid;place-items:center;font-size:10px;letter-spacing:.5em;color:var(--mut);pointer-events:none}
+#flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:4}
+@media (max-width:640px){header{gap:8px}h1{width:100%}}
+</style>
+<script type="importmap">{"imports":{"three":"../vendor/three/three.module.js","three/addons/":"../vendor/three/addons/","postprocessing":"../vendor/postprocessing/index.js"}}</script>
+</head><body>
+<header>
+ <h1>ASSET LAB</h1>
+ <div class="grp" id="tabs"><button data-tab="p3d" class="on">3D WORLD</button><button data-tab="pfx">FX TEXTURES</button><button data-tab="plt">LIGHTNING</button></div>
+ <div class="grp" id="cams"><span class="t">CAMERA</span><button data-cam="side">2D SIDE</button><button data-cam="diag" class="on">DIAGONAL</button><button data-cam="behind">INTO SCREEN</button></div>
+ <div class="grp"><button id="bflash" class="hot">FLASH</button><span class="t">SKY</span><select id="hdri"><option value="kloppenheim_02">kloppenheim 02</option><option value="satara_night">satara night</option><option value="moonless_golf">moonless golf</option></select></div>
+</header>
+<div id="p3d" class="pane"><div id="load">LOADING MODELS</div></div>
+<div id="pfx" class="pane h"><canvas id="cfx"></canvas></div>
+<div id="plt" class="pane h"><canvas id="clt"></canvas></div>
+<div id="flash"></div>
+<div id="note">Fracture asset preview · 140 BPM · models drawn as neon edges · mirror shards reflect the HDRI · camera buttons show the dolly zoom from flat 2D into depth</div>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {HDRLoader} from 'three/addons/loaders/HDRLoader.js';
+import {EffectComposer,RenderPass,EffectPass,BloomEffect,ChromaticAberrationEffect,VignetteEffect,NoiseEffect,ShockWaveEffect,ToneMappingEffect,ToneMappingMode,BlendFunction} from 'postprocessing';
+
+const BPM=140,BEAT=60/BPM,A='../assets/';
+const KEN='circle_01 circle_02 circle_03 circle_04 circle_05 dirt_01 dirt_02 dirt_03 flare_01 light_01 light_02 light_03 magic_03 magic_04 magic_05 scorch_01 scorch_02 scorch_03 scratch_01 smoke_01 smoke_02 smoke_03 smoke_04 smoke_05 smoke_06 smoke_07 smoke_08 smoke_09 smoke_10 spark_01 spark_02 spark_03 spark_04 spark_05 spark_06 spark_07 star_01 star_02 star_03 star_04 star_05 star_06 star_07 star_08 star_09 trace_01 trace_02 trace_03 trace_04 trace_05 trace_06 trace_07 twirl_01 twirl_02 twirl_03'.split(' ');
+const LT='lightning lightning_1 lightning_2 lightning3 lightning_b lightning1_b lightning2_b lightning3_b'.split(' ');
+const $=id=>document.getElementById(id);
+let tab='p3d';
+$('tabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;tab=b.dataset.tab;for(const x of $('tabs').children)x.classList.toggle('on',x==b);for(const p of ['p3d','pfx','plt'])$(p).classList.toggle('h',p!=tab);$('cams').style.visibility=tab=='p3d'?'':'hidden'};
+
+// ---------------- 3D world ----------------
+const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.toneMapping=THREE.NoToneMapping;$('p3d').appendChild(renderer.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x05040c);scene.fog=new THREE.FogExp2(0x07051a,.012);
+const camera=new THREE.PerspectiveCamera(55,1,.1,2000);
+const composer=new EffectComposer(renderer,{frameBufferType:THREE.HalfFloatType});
+composer.addPass(new RenderPass(scene,camera));
+const bloom=new BloomEffect({intensity:1.7,luminanceThreshold:.12,luminanceSmoothing:.35,mipmapBlur:true,radius:.75});
+const shock=new ShockWaveEffect(camera,new THREE.Vector3(),{speed:1.6,maxRadius:1.2,waveSize:.25,amplitude:.12});
+const ca=new ChromaticAberrationEffect({offset:new THREE.Vector2(.0006,.0006),radialModulation:true,modulationOffset:.25});
+const noise=new NoiseEffect({blendFunction:BlendFunction.OVERLAY,premultiply:true});noise.blendMode.opacity.value=.12;
+composer.addPass(new EffectPass(camera,shock,bloom));
+composer.addPass(new EffectPass(camera,ca,new VignetteEffect({darkness:.62,offset:.3}),noise,new ToneMappingEffect({mode:ToneMappingMode.AGX})));
+
+const tl=new THREE.TextureLoader(),tex=n=>{const t=tl.load(n);t.colorSpace=THREE.SRGBColorSpace;return t};
+const C={cy:new THREE.Color(0x5ff2ff),vi:new THREE.Color(0xb26bff),hot:new THREE.Color(0xff4fa3),wh:new THREE.Color(0xffffff)};
+
+// track: dark ribbon running into the screen (-Z), beat line on every beat, glowing rails
+const LEN=600,W=3.2,UPB=4;// world units per beat along the track
+const track=new THREE.Mesh(new THREE.PlaneGeometry(W,LEN),new THREE.MeshStandardMaterial({color:0x0b0a18,metalness:.6,roughness:.35}));track.rotation.x=-Math.PI/2;track.position.z=-LEN/2+20;scene.add(track);
+const nb=Math.floor(LEN/UPB),beatGeo=new THREE.BoxGeometry(W,.02,.06),beatMat=new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false});
+const beats=new THREE.InstancedMesh(beatGeo,beatMat,nb);const m4=new THREE.Matrix4();for(let i=0;i<nb;i++){m4.makeTranslation(0,.01,20-i*UPB);beats.setMatrixAt(i,m4);beats.setColorAt(i,new THREE.Color(.25,.25,.35))}scene.add(beats);
+for(const sx of [-1,1]){const r=new THREE.Mesh(new THREE.BoxGeometry(.05,.05,LEN),new THREE.MeshBasicMaterial({color:C.cy.clone().multiplyScalar(2.2),toneMapped:false}));r.position.set(sx*W/2,.03,-LEN/2+20);scene.add(r)}
+// ground grid
+const grid=new THREE.GridHelper(1200,240,0x2a1f5a,0x140f30);grid.position.y=-.02;grid.material.transparent=true;grid.material.opacity=.55;scene.add(grid);
+// orb
+const orb=new THREE.Mesh(new THREE.SphereGeometry(.28,32,16),new THREE.MeshBasicMaterial({color:new THREE.Color(3,3,3),toneMapped:false}));scene.add(orb);
+const orbLight=new THREE.PointLight(0x5ff2ff,18,14,1.6);orb.add(orbLight);
+const halo=new THREE.Sprite(new THREE.SpriteMaterial({map:tex(A+'fx/kenney/light_01.png'),color:C.cy,blending:THREE.AdditiveBlending,transparent:true,depthWrite:false}));halo.scale.setScalar(2.2);orb.add(halo);
+// trail
+const TR=60,trPos=new Float32Array(TR*3),trGeo=new THREE.BufferGeometry();trGeo.setAttribute('position',new THREE.BufferAttribute(trPos,3));
+const trCol=new Float32Array(TR*3);for(let i=0;i<TR;i++){const f=i/TR;trCol.set([C.cy.r*f*2,C.cy.g*f*2,C.cy.b*f*2],i*3)}trGeo.setAttribute('color',new THREE.BufferAttribute(trCol,3));
+scene.add(new THREE.Line(trGeo,new THREE.LineBasicMaterial({vertexColors:true,blending:THREE.AdditiveBlending,transparent:true,toneMapped:false})));
+
+// mirror shards floating around the track (reflect the HDRI)
+const shardMat=new THREE.MeshStandardMaterial({color:0xc8d4ff,metalness:1,roughness:.06,envMapIntensity:1.4,side:THREE.DoubleSide});
+const shardEdgeMat=new THREE.LineBasicMaterial({color:C.vi.clone().multiplyScalar(2),blending:THREE.AdditiveBlending,transparent:true,toneMapped:false});
+const shards=[];for(let i=0;i<70;i++){const pts=[];const n=3+(Math.random()*3|0);for(let k=0;k<n;k++){const a=k/n*6.283+Math.random()*.6,r=.4+Math.random()*1.1;pts.push(new THREE.Vector2(Math.cos(a)*r,Math.sin(a)*r))}
+ const g=new THREE.ExtrudeGeometry(new THREE.Shape(pts),{depth:.06,bevelEnabled:false});g.center();const m=new THREE.Mesh(g,shardMat);m.add(new THREE.LineSegments(new THREE.EdgesGeometry(g),shardEdgeMat));
+ const side=Math.random()<.5?-1:1;m.position.set(side*(3+Math.random()*9),.8+Math.random()*7,20-Math.random()*LEN);m.rotation.set(Math.random()*6,Math.random()*6,Math.random()*6);
+ m.userData.spin=new THREE.Vector3(Math.random()-.5,Math.random()-.5,Math.random()-.5).multiplyScalar(.8);m.userData.y=m.position.y;m.userData.ph=Math.random()*6;scene.add(m);shards.push(m)}
+
+// sparks drifting up (Kenney star texture as point sprites)
+const NS=500,spPos=new Float32Array(NS*3),spCol=new Float32Array(NS*3);for(let i=0;i<NS;i++){spPos.set([(Math.random()-.5)*60,Math.random()*20,20-Math.random()*LEN],i*3);const c=[C.cy,C.vi,C.hot,C.wh][i%4];spCol.set([c.r,c.g,c.b],i*3)}
+const spGeo=new THREE.BufferGeometry();spGeo.setAttribute('position',new THREE.BufferAttribute(spPos,3));spGeo.setAttribute('color',new THREE.BufferAttribute(spCol,3));
+scene.add(new THREE.Points(spGeo,new THREE.PointsMaterial({size:.5,map:tex(A+'fx/kenney/star_06.png'),vertexColors:true,blending:THREE.AdditiveBlending,transparent:true,depthWrite:false})));
+
+// models as neon edges over a dark solid
+const gl=new GLTFLoader(),load=u=>new Promise((res,rej)=>gl.load(u,g=>res(g.scene),undefined,rej));
+const solidMat=new THREE.MeshStandardMaterial({color:0x07061a,metalness:.3,roughness:.8,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});
+function neon(src,col,h,angle=28){const root=new THREE.Group();src.updateMatrixWorld(true);
+ const box=new THREE.Box3().setFromObject(src),s=h/(box.max.y-box.min.y),ctr=box.getCenter(new THREE.Vector3());
+ src.traverse(o=>{if(!o.isMesh)return;const g=o.geometry.clone().applyMatrix4(o.matrixWorld);g.translate(-ctr.x,-box.min.y,-ctr.z);g.scale(s,s,s);
+  root.add(new THREE.Mesh(g,solidMat));root.add(new THREE.LineSegments(new THREE.EdgesGeometry(g,angle),new THREE.LineBasicMaterial({color:col.clone().multiplyScalar(1.8),toneMapped:false})))});return root}
+const towerTops=[];
+(async()=>{try{
+ const T=await Promise.all('abcde'.split('').map(k=>load(A+`models/towers/transmission-${k}.glb`)));
+ for(let i=0;i<14;i++)for(const side of [-1,1]){const t=neon(T[(i+(side>0?2:0))%5].clone(),side<0?C.cy:C.vi,13,20);t.position.set(side*12,0,10-i*36);t.rotation.y=side<0?Math.PI/2:-Math.PI/2;scene.add(t);towerTops.push(new THREE.Vector3(side*12,12.4,10-i*36))}
+ const tv=neon(await load(A+'models/towers/tv-tower.glb'),C.hot,90,30);tv.position.set(-70,0,-420);scene.add(tv);
+ const ind=['chimney-large','chimney-medium','chimney-basic','detail-tank-large','detail-tank','building-a','building-c','building-f','building-k','building-p','building-s','water-tower','windmill'];
+ const IM=await Promise.all(ind.map(n=>load(A+`models/industrial/${n}.glb`)));
+ for(let i=0;i<34;i++){const k=i%IM.length,h=k<3?28+Math.random()*16:10+Math.random()*12,m=neon(IM[k].clone(),i%3?C.vi:C.hot,h,30);const side=i%2?1:-1;m.position.set(side*(45+Math.random()*60),0,-60-i*14-Math.random()*20);m.rotation.y=Math.random()*6;scene.add(m)}
+ buildArcs();$('load').remove()}catch(e){$('load').textContent='COULD NOT LOAD MODELS: '+e.message;console.error(e)}})();
+
+// lightning arcs between tower tops across the track (textured ribbons, flicker on the beat)
+const arcs=[];
+function buildArcs(){const texs=LT.map(n=>{const t=tl.load(A+'fx/lightning/'+n+'.png');t.wrapS=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;return t});
+ for(let i=0;i+1<towerTops.length;i+=2){const a=towerTops[i],b=towerTops[i+1],d=b.clone().sub(a),len=d.length();
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(len,1.8),new THREE.MeshBasicMaterial({map:texs[i/2%texs.length],blending:THREE.AdditiveBlending,transparent:true,depthWrite:false,side:THREE.DoubleSide,toneMapped:false,color:new THREE.Color(2,2,2)}));
+  m.position.copy(a).addScaledVector(d,.5);m.quaternion.setFromUnitVectors(new THREE.Vector3(1,0,0),d.normalize());m.userData.ph=i;scene.add(m);arcs.push(m)}}
+
+// HDRI
+const hdr=new HDRLoader();let envTex=null;
+function setSky(n){hdr.load(A+`hdri/${n}_1k.hdr`,t=>{t.mapping=THREE.EquirectangularReflectionMapping;if(envTex)envTex.dispose();envTex=t;scene.environment=t;scene.environmentIntensity=1.2})}
+setSky('kloppenheim_02');$('hdri').onchange=e=>setSky(e.target.value);
+
+// camera states: side (flat 2D look via far + narrow FOV), diagonal, behind. Transitions keep the frame height -> dolly zoom
+const CAMS={side:{dir:new THREE.Vector3(1,.04,0),dist:170,H:14,fog:.0015},diag:{dir:new THREE.Vector3(.6,.5,.75),dist:15,H:null,fov:55,fog:.012},behind:{dir:new THREE.Vector3(0,.32,1),dist:9,H:null,fov:68,fog:.014}};
+const frameH=c=>c.H??2*c.dist*Math.tan(THREE.MathUtils.degToRad(c.fov)/2);
+let camFrom=CAMS.diag,camTo=CAMS.diag,camT=1;
+$('cams').onclick=e=>{const b=e.target.closest('button');if(!b)return;for(const x of $('cams').querySelectorAll('button'))x.classList.toggle('on',x==b);camFrom=curCam();camTo=CAMS[b.dataset.cam];camT=0};
+let live={dir:CAMS.diag.dir.clone().normalize(),dist:15,H:frameH(CAMS.diag),fog:.012};
+function curCam(){return{dir:live.dir.clone(),dist:live.dist,H:live.H,fog:live.fog}}
+const ease=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+
+// flash: white flashbang + shock wave + bloom spike
+let flashT=9;
+$('bflash').onclick=()=>{flashT=0;shock.position.copy(orb.position);shock.explode()};
+
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);composer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();sizeFx()}
+addEventListener('resize',resize);
+
+const clock=new THREE.Clock();let songT=0;
+function frame(){requestAnimationFrame(frame);const dt=Math.min(.05,clock.getDelta());songT+=dt;const t=songT,ph=(t/BEAT)%1,bp=Math.exp(-ph*6);
+ if(tab=='p3d'){
+  // orb runs into the screen and jumps every beat
+  const z=20-((t/BEAT*UPB)%(LEN-80)),y=.28+Math.sin(Math.PI*ph)*1.6;orb.position.set(0,y,z);halo.material.opacity=.6+bp*.4;orbLight.intensity=14+bp*20;
+  trPos.copyWithin(0,3);trPos.set([0,y,z],(TR-1)*3);trGeo.attributes.position.needsUpdate=true;
+  // beat lines light up as they pass under the orb
+  const cur=Math.round((20-z)/UPB);for(let i=Math.max(0,cur-6);i<Math.min(nb,cur+30);i++){const d=i-cur,c=d<0?.15:d==0?2.5*bp+.5:Math.max(.2,1-d/24)*.8;beats.setColorAt(i,new THREE.Color(c*.8,c,c*1.2))}beats.instanceColor.needsUpdate=true;
+  for(const s of shards){s.rotation.x+=s.userData.spin.x*dt;s.rotation.y+=s.userData.spin.y*dt;s.position.y=s.userData.y+Math.sin(t*.8+s.userData.ph)*.4+bp*.15}
+  for(let i=0;i<NS;i++){let yy=spPos[i*3+1]+dt*(.4+(i%7)*.15);if(yy>20)yy=0;spPos[i*3+1]=yy}spGeo.attributes.position.needsUpdate=true;
+  for(const a of arcs){a.material.map.offset.x=(t*1.7+a.userData.ph*.13)%1;const on=((Math.floor(t/BEAT)+a.userData.ph/2)%4)<1;a.material.opacity=on?(.6+.4*Math.random())*(.4+bp):.05*Math.random();a.scale.y=.7+Math.random()*.6}
+  // camera
+  if(camT<1)camT=Math.min(1,camT+dt/1.4);const k=ease(camT),A0=camFrom,B=camTo;
+  live.dir=A0.dir.clone().normalize().lerp(B.dir.clone().normalize(),k).normalize();live.dist=Math.exp(THREE.MathUtils.lerp(Math.log(A0.dist),Math.log(B.dist),k));
+  live.H=THREE.MathUtils.lerp(A0.H??frameH(A0),frameH(B),k);live.fog=THREE.MathUtils.lerp(A0.fog,B.fog,k);
+  camera.fov=THREE.MathUtils.radToDeg(2*Math.atan(live.H/(2*live.dist)));camera.near=Math.max(.1,live.dist-40);camera.far=live.dist+900;camera.updateProjectionMatrix();scene.fog.density=live.fog;
+  const target=new THREE.Vector3(0,1.6,z-(B==CAMS.behind?6*k:0));camera.position.copy(target).addScaledVector(live.dir,live.dist);camera.lookAt(target);
+  // flash
+  flashT+=dt;const fl=flashT<BEAT?1:Math.max(0,1-(flashT-BEAT)/(BEAT*3));$('flash').style.opacity=fl;bloom.intensity=1.7+fl*6+bp*.6;ca.offset.setScalar(.0006+fl*.006);
+  composer.render(dt)}
+ else if(tab=='pfx')drawFx(t,bp);else drawLt(t,bp)}
+
+// ---------------- FX textures: tinted + additive, pulsing on the beat ----------------
+const cfx=$('cfx'),X=cfx.getContext('2d'),clt=$('clt'),Y=clt.getContext('2d');let DPR=1;
+const PAL=['#5ff2ff','#b26bff','#ff4fa3','#ffffff','#ffb547'];
+const imgs=KEN.map(n=>{const i=new Image();i.src=A+'fx/kenney/'+n+'.png';return i});
+const tinted=new Map();
+function tint(img,col){const key=img.src+col;if(tinted.has(key))return tinted.get(key);if(!img.complete||!img.naturalWidth)return null;
+ const o=document.createElement('canvas');o.width=o.height=256;const g=o.getContext('2d');g.drawImage(img,0,0,256,256);g.globalCompositeOperation='multiply';g.fillStyle=col;g.fillRect(0,0,256,256);tinted.set(key,o);return o}
+function sizeFx(){DPR=Math.min(devicePixelRatio,2);for(const c of [cfx,clt]){c.width=innerWidth*DPR;c.height=innerHeight*DPR}}
+function drawFx(t,bp){const w=innerWidth,h=innerHeight;X.setTransform(DPR,0,0,DPR,0,0);X.fillStyle='#05040c';X.fillRect(0,0,w,h);
+ const top=90,cols=Math.max(4,Math.floor(w/150)),cw=w/cols,rows=Math.ceil(KEN.length/cols),ch=Math.max(120,(h-top-30)/rows);
+ X.font='500 9px Sora,sans-serif';X.textAlign='center';
+ KEN.forEach((n,i)=>{const cx=(i%cols+.5)*cw,cy=top+(Math.floor(i/cols)+.5)*ch,col=PAL[i%PAL.length],tc=tint(imgs[i],col);if(!tc)return;
+  const s=Math.min(cw,ch)*.78*(1+bp*.12*(i%3==0)),r=n.startsWith('twirl')||n.startsWith('magic')?t*1.2:0;
+  X.save();X.translate(cx,cy-6);X.rotate(r);X.globalCompositeOperation='lighter';X.globalAlpha=.75+bp*.25;X.drawImage(tc,-s/2,-s/2,s,s);if(n.startsWith('spark')||n.startsWith('star')){X.globalAlpha=bp*.6;X.drawImage(tc,-s/2,-s/2,s,s)}X.restore();
+  X.globalCompositeOperation='source-over';X.globalAlpha=1;X.fillStyle='rgba(244,241,255,.5)';X.fillText(n,cx,cy+s/2-4)})}
+
+// ---------------- lightning strips between two pylons ----------------
+const lts=LT.map(n=>{const i=new Image();i.src=A+'fx/lightning/'+n+'.png';return i});
+function drawLt(t,bp){const w=innerWidth,h=innerHeight;Y.setTransform(DPR,0,0,DPR,0,0);Y.fillStyle='#05040c';Y.fillRect(0,0,w,h);
+ const top=90,rh=(h-top-40)/LT.length,x0=60,x1=w-60;Y.font='500 9px Sora,sans-serif';
+ lts.forEach((im,i)=>{if(!im.complete||!im.naturalWidth)return;const cy=top+(i+.5)*rh,on=((Math.floor(t/BEAT)+i)%2)==0,a=on?(.55+.45*Math.random())*(.5+bp):.12*Math.random();
+  Y.strokeStyle='rgba(244,241,255,.35)';Y.lineWidth=2;for(const x of [x0,x1]){Y.beginPath();Y.moveTo(x,cy-rh*.45);Y.lineTo(x,cy+rh*.45);Y.stroke()}
+  const sw=im.naturalWidth*(rh*.9/im.naturalHeight),off=(t*420*(i%2?1:-1))%sw;Y.save();Y.beginPath();Y.rect(x0,cy-rh/2,x1-x0,rh);Y.clip();Y.globalCompositeOperation='lighter';Y.globalAlpha=a;
+  for(let x=x0-sw+((off%sw)+sw)%sw;x<x1;x+=sw)Y.drawImage(im,x,cy-rh*.45,sw,rh*.9);Y.restore();Y.globalAlpha=1;Y.fillStyle='rgba(244,241,255,.5)';Y.fillText(LT[i],x0+8,cy-rh*.36)})}
+
+resize();frame();
+</script></body></html>
